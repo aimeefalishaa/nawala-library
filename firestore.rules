@@ -1,0 +1,160 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 254
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'aimeefalishaa@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.token.email))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidKoleksi(data) {
+      return data.keys().hasAll([
+          'judul',
+          'penulis',
+          'tahun',
+          'kategori',
+          'abstrak',
+          'tautanBerkas',
+          'createdAt',
+          'updatedAt',
+          'createdByUid'
+        ])
+        && data.keys().hasOnly([
+          'judul',
+          'penulis',
+          'tahun',
+          'kategori',
+          'abstrak',
+          'tautanBerkas',
+          'createdAt',
+          'updatedAt',
+          'createdByUid'
+        ])
+        && data.judul is string && data.judul.size() >= 3 && data.judul.size() <= 240
+        && data.penulis is string && data.penulis.size() >= 2 && data.penulis.size() <= 160
+        && data.tahun is int && data.tahun >= 1800 && data.tahun <= 2100
+        && data.kategori is string && data.kategori in ['Buku', 'Skripsi', 'Jurnal', 'Laporan Penelitian']
+        && data.abstrak is string && data.abstrak.size() >= 10 && data.abstrak.size() <= 5000
+        && data.tautanBerkas is string && data.tautanBerkas.size() >= 10 && data.tautanBerkas.size() <= 1000 && data.tautanBerkas.matches('^https?://.+')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128;
+    }
+
+    function isValidAdminEntry(data) {
+      return data.keys().hasAll(['email', 'nama', 'addedAt', 'addedByUid'])
+        && data.keys().hasOnly(['email', 'nama', 'addedAt', 'addedByUid'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 120
+        && data.addedAt is timestamp
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128;
+    }
+
+    // --- Collection: /koleksi ---
+    match /koleksi/{koleksiId} {
+      allow get: if isValidId(koleksiId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(koleksiId)
+        && isValidKoleksi(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(koleksiId)
+        && isValidKoleksi(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'judul',
+          'penulis',
+          'tahun',
+          'kategori',
+          'abstrak',
+          'tautanBerkas',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidId(koleksiId)
+        && isAdmin();
+    }
+
+    // --- Collection: /admins ---
+    match /admins/{adminEmail} {
+      allow get: if isVerifiedUser()
+        && isValidEmailId(adminEmail)
+        && (request.auth.token.email == adminEmail || isAdmin());
+
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidEmailId(adminEmail)
+        && isValidAdminEntry(incoming())
+        && incoming().email == adminEmail
+        && incoming().addedByUid == request.auth.uid
+        && incoming().addedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidEmailId(adminEmail)
+        && isValidAdminEntry(incoming())
+        && incoming().email == existing().email
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().addedAt == existing().addedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nama'])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidEmailId(adminEmail)
+        && adminEmail != 'aimeefalishaa@gmail.com'
+        && isAdmin();
+    }
+  }
+}

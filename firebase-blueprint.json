@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "Koleksi": {
+      "title": "Koleksi",
+      "description": "Dokumen koleksi perpustakaan digital Nawala Library (buku, skripsi, jurnal, atau laporan penelitian).",
+      "type": "object",
+      "properties": {
+        "judul": {
+          "type": "string",
+          "description": "Judul lengkap koleksi.",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "penulis": {
+          "type": "string",
+          "description": "Nama penulis atau tim peneliti.",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "tahun": {
+          "type": "integer",
+          "description": "Tahun terbit koleksi (1800-2100)."
+        },
+        "kategori": {
+          "type": "string",
+          "description": "Kategori koleksi perpustakaan.",
+          "enum": ["Buku", "Skripsi", "Jurnal", "Laporan Penelitian"]
+        },
+        "abstrak": {
+          "type": "string",
+          "description": "Ringkasan atau abstrak isi koleksi.",
+          "minLength": 10,
+          "maxLength": 5000
+        },
+        "tautanBerkas": {
+          "type": "string",
+          "description": "Tautan berkas dokumen digital (http/https).",
+          "minLength": 10,
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen dari server Firestore."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir dokumen dari server Firestore."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID admin pembuat dokumen.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "judul",
+        "penulis",
+        "tahun",
+        "kategori",
+        "abstrak",
+        "tautanBerkas",
+        "createdAt",
+        "updatedAt",
+        "createdByUid"
+      ]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Daftar email admin yang berhak mengelola koleksi di Nawala Library.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Alamat email Google terverifikasi milik admin.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "nama": {
+          "type": "string",
+          "description": "Nama tampilan admin.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penambahan admin dari server Firestore."
+        },
+        "addedByUid": {
+          "type": "string",
+          "description": "UID admin yang menambahkan entri ini.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": ["email", "nama", "addedAt", "addedByUid"]
+    }
+  },
+  "firestore": {
+    "/koleksi/{koleksiId}": {
+      "schema": {
+        "$ref": "#/entities/Koleksi"
+      },
+      "description": "Koleksi publik Nawala Library yang dapat dibaca semua pengunjung dan dikelola hanya oleh admin."
+    },
+    "/admins/{adminEmail}": {
+      "schema": {
+        "$ref": "#/entities/AdminEntry"
+      },
+      "description": "Daftar email admin terverifikasi untuk kontrol akses pengelolaan koleksi."
+    }
+  }
+}
