@@ -91,6 +91,40 @@ service cloud.firestore {
         && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128;
     }
 
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'namaLengkap',
+          'nomorIdentitas',
+          'nomorTelepon',
+          'instansi',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'namaLengkap',
+          'nomorIdentitas',
+          'nomorTelepon',
+          'instansi',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.namaLengkap is string && data.namaLengkap.size() >= 2 && data.namaLengkap.size() <= 120
+        && data.nomorIdentitas is string && data.nomorIdentitas.size() >= 4 && data.nomorIdentitas.size() <= 40
+        && data.nomorTelepon is string && data.nomorTelepon.size() >= 6 && data.nomorTelepon.size() <= 25
+        && data.instansi is string && data.instansi.size() >= 2 && data.instansi.size() <= 120
+        && data.status is string && data.status in ['menunggu', 'aktif', 'ditolak', 'dinonaktifkan']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: /koleksi ---
     match /koleksi/{koleksiId} {
       allow get: if isValidId(koleksiId);
@@ -155,6 +189,59 @@ service cloud.firestore {
         && isValidEmailId(adminEmail)
         && adminEmail != 'aimeefalishaa@gmail.com'
         && isAdmin();
+    }
+
+    // --- Collection: /members ---
+    match /members/{memberUid} {
+      allow get: if isVerifiedUser()
+        && isValidId(memberUid)
+        && (request.auth.uid == memberUid || isAdmin());
+
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(memberUid)
+        && memberUid == request.auth.uid
+        && isValidMember(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'menunggu'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(memberUid)
+        && isValidMember(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            request.auth.uid == memberUid
+            && incoming().nomorIdentitas == existing().nomorIdentitas
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'namaLengkap',
+              'nomorTelepon',
+              'instansi',
+              'updatedAt'
+            ])
+          )
+          || (
+            incoming().namaLengkap == existing().namaLengkap
+            && incoming().nomorIdentitas == existing().nomorIdentitas
+            && incoming().nomorTelepon == existing().nomorTelepon
+            && incoming().instansi == existing().instansi
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'updatedAt'
+            ])
+            && isAdmin()
+          )
+        );
+
+      allow delete: if false;
     }
   }
 }

@@ -8,7 +8,10 @@ export type HalamanAktif =
   | 'detail'
   | 'tentang'
   | 'kontak'
-  | 'kelola';
+  | 'daftar-anggota'
+  | 'profil'
+  | 'kelola'
+  | 'kelola-anggota';
 
 interface NavbarProps {
   halamanAktif: HalamanAktif;
@@ -30,14 +33,31 @@ export function Navbar({ halamanAktif, onNavigate }: NavbarProps) {
     authLoading,
     authError,
     isAdmin,
+    memberProfile,
+    memberChecked,
     loginDenganGoogle,
     logout,
     clearAuthError,
   } = useFirebase();
 
-  const menuItems = isAdmin
-    ? [...MENU_UMUM, { id: 'kelola' as const, label: 'Kelola Koleksi' }]
-    : MENU_UMUM;
+  const menuItems: { id: Exclude<HalamanAktif, 'detail'>; label: string }[] = [
+    ...MENU_UMUM,
+  ];
+
+  if (user && !isAdmin && memberChecked) {
+    if (memberProfile) {
+      menuItems.push({ id: 'profil', label: 'Profil Saya' });
+    } else {
+      menuItems.push({ id: 'daftar-anggota', label: 'Daftar Anggota' });
+    }
+  }
+
+  if (isAdmin) {
+    menuItems.push(
+      { id: 'kelola', label: 'Kelola Koleksi' },
+      { id: 'kelola-anggota', label: 'Kelola Anggota' }
+    );
+  }
 
   const handleNav = (id: Exclude<HalamanAktif, 'detail'>) => {
     setMenuTerbuka(false);
@@ -46,7 +66,7 @@ export function Navbar({ halamanAktif, onNavigate }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#E4DFD5] bg-[#FBF9F5]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-4 py-3.5 sm:px-6 lg:px-8">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -78,7 +98,7 @@ export function Navbar({ halamanAktif, onNavigate }: NavbarProps) {
         {/* Zone 2: Navigation Links (Desktop) */}
         <nav
           aria-label="Navigasi utama"
-          className="hidden items-center gap-6 md:flex"
+          className="hidden items-center gap-5 md:flex"
         >
           {menuItems.map((item) => {
             const aktif =

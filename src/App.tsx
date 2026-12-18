@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BerandaView } from './components/BerandaView';
+import { DaftarAnggotaView } from './components/DaftarAnggotaView';
 import { DetailKoleksiView } from './components/DetailKoleksiView';
 import { Footer } from './components/Footer';
 import { KatalogView } from './components/KatalogView';
+import { KelolaAnggotaView } from './components/KelolaAnggotaView';
 import { KelolaKoleksiView } from './components/KelolaKoleksiView';
 import { KontakView } from './components/KontakView';
 import { HalamanAktif, Navbar } from './components/Navbar';
+import { ProfilSayaView } from './components/ProfilSayaView';
 import { TentangView } from './components/TentangView';
 import { useFirebase } from './context/FirebaseContext';
 import { KategoriKoleksi } from './types/koleksi';
@@ -20,7 +23,10 @@ function parseHashToHalaman(hash: string): HalamanAktif {
   if (clean === 'katalog') return 'katalog';
   if (clean === 'tentang') return 'tentang';
   if (clean === 'kontak') return 'kontak';
+  if (clean === 'daftar-anggota') return 'daftar-anggota';
+  if (clean === 'profil' || clean === 'profil-saya') return 'profil';
   if (clean === 'kelola-koleksi' || clean === 'admin') return 'kelola';
+  if (clean === 'kelola-anggota') return 'kelola-anggota';
   return 'beranda';
 }
 
@@ -30,7 +36,18 @@ function halamanToHash(halaman: Exclude<HalamanAktif, 'detail'>): string {
 }
 
 export default function App() {
-  const { koleksi, koleksiLoading, koleksiError, isAdmin } = useFirebase();
+  const {
+    user,
+    authReady,
+    loginEventCount,
+    koleksi,
+    koleksiLoading,
+    koleksiError,
+    isAdmin,
+    adminChecked,
+    memberProfile,
+    memberChecked,
+  } = useFirebase();
 
   const [halaman, setHalaman] = useState<HalamanAktif>(() =>
     parseHashToHalaman(window.location.hash)
@@ -40,6 +57,7 @@ export default function App() {
     KategoriKoleksi | 'Semua'
   >('Semua');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const handledLoginCountRef = useRef(0);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -52,6 +70,41 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  // Setelah visitor login dengan Google, arahkan ke Daftar Anggota jika belum terdaftar
+  useEffect(() => {
+    if (loginEventCount <= handledLoginCountRef.current) {
+      return;
+    }
+    if (!authReady || !user || !adminChecked || !memberChecked) {
+      return;
+    }
+
+    handledLoginCountRef.current = loginEventCount;
+
+    if (
+      !isAdmin &&
+      !memberProfile &&
+      halaman !== 'kelola' &&
+      halaman !== 'kelola-anggota'
+    ) {
+      setHalaman('daftar-anggota');
+      setSelectedId(null);
+      if (window.location.hash !== '#daftar-anggota') {
+        window.history.pushState(null, '', '#daftar-anggota');
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [
+    loginEventCount,
+    authReady,
+    user,
+    adminChecked,
+    memberChecked,
+    isAdmin,
+    memberProfile,
+    halaman,
+  ]);
 
   const koleksiTerbaru = useMemo(
     () => getKoleksiTerbaru(koleksi, 4),
@@ -184,8 +237,29 @@ export default function App() {
 
         {halaman === 'kontak' && <KontakView />}
 
+        {halaman === 'daftar-anggota' && (
+          <DaftarAnggotaView
+            onSelesaiDaftar={() => handleNavigate('profil')}
+            onBukaProfil={() => handleNavigate('profil')}
+            onKembaliKeKatalog={() => handleNavigate('katalog')}
+          />
+        )}
+
+        {halaman === 'profil' && (
+          <ProfilSayaView
+            onBukaDaftar={() => handleNavigate('daftar-anggota')}
+            onKembaliKeKatalog={() => handleNavigate('katalog')}
+          />
+        )}
+
         {halaman === 'kelola' && (
           <KelolaKoleksiView
+            onKembaliKeKatalog={() => handleNavigate('katalog')}
+          />
+        )}
+
+        {halaman === 'kelola-anggota' && (
+          <KelolaAnggotaView
             onKembaliKeKatalog={() => handleNavigate('katalog')}
           />
         )}

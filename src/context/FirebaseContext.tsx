@@ -6,7 +6,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -29,6 +31,12 @@ import {
   signOutUser,
 } from '../firebase';
 import {
+  DaftarAnggotaInput,
+  EditProfilAnggotaInput,
+  MemberProfile,
+  StatusAnggota,
+} from '../types/keanggotaan';
+import {
   AdminEntry,
   KategoriKoleksi,
   KoleksiFormInput,
@@ -41,19 +49,31 @@ import {
   SEMUA_KATEGORI,
   validateKoleksiForm,
 } from '../utils/katalog';
+import {
+  parseStatusAnggota,
+  SEMUA_STATUS_ANGGOTA,
+  validateDaftarAnggotaForm,
+  validateProfilAnggotaForm,
+} from '../utils/keanggotaan';
 
 interface FirebaseContextValue {
   user: User | null;
   authReady: boolean;
   authLoading: boolean;
   authError: string | null;
+  loginEventCount: number;
   isAdmin: boolean;
   adminChecked: boolean;
   koleksi: KoleksiItem[];
   koleksiLoading: boolean;
   koleksiError: string | null;
   adminsList: AdminEntry[];
-  loginDenganGoogle: () => Promise<void>;
+  memberProfile: MemberProfile | null;
+  memberChecked: boolean;
+  membersList: MemberProfile[];
+  membersLoading: boolean;
+  membersError: string | null;
+  loginDenganGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
   clearAuthError: () => void;
   tambahKoleksi: (input: KoleksiFormInput) => Promise<void>;
@@ -62,6 +82,9 @@ interface FirebaseContextValue {
   imporDataContoh: () => Promise<{ ditambahkan: number; dilewati: number }>;
   tambahAdmin: (email: string, nama: string) => Promise<void>;
   hapusAdmin: (email: string) => Promise<void>;
+  daftarAnggota: (input: DaftarAnggotaInput) => Promise<void>;
+  perbaruiProfilAnggota: (input: EditProfilAnggotaInput) => Promise<void>;
+  ubahStatusAnggota: (memberUid: string, status: StatusAnggota) => Promise<void>;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
@@ -83,11 +106,31 @@ function parseKategori(raw: unknown): KategoriKoleksi {
   return 'Buku';
 }
 
+function docToMemberProfile(
+  uid: string,
+  data: Record<string, unknown>
+): MemberProfile {
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : uid,
+    email: typeof data.email === 'string' ? data.email : '',
+    namaLengkap: typeof data.namaLengkap === 'string' ? data.namaLengkap : '',
+    nomorIdentitas:
+      typeof data.nomorIdentitas === 'string' ? data.nomorIdentitas : '',
+    nomorTelepon:
+      typeof data.nomorTelepon === 'string' ? data.nomorTelepon : '',
+    instansi: typeof data.instansi === 'string' ? data.instansi : '',
+    status: parseStatusAnggota(data.status),
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
 export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [loginEventCount, setLoginEventCount] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
 
@@ -96,6 +139,14 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [koleksiError, setKoleksiError] = useState<string | null>(null);
 
   const [adminsList, setAdminsList] = useState<AdminEntry[]>([]);
+
+  const [memberProfile, setMemberProfile] = useState<MemberProfile | null>(
+    null
+  );
+  const [memberChecked, setMemberChecked] = useState(false);
+  const [membersList, setMembersList] = useState<MemberProfile[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState<string | null>(null);
 
   // 1. Monitor Firebase Authentication & Admin membership
   useEffect(() => {
@@ -235,11 +286,100 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     return () => unsubscribe();
   }, [authReady, isAdmin]);
 
-  const loginDenganGoogle = async () => {
+  // 4. Real-time subscription to signed-in user's own /members/{uid} profile
+  useEffect(() => {
+    if (!authReady) {
+      return;
+    }
+
+    if (!user || !user.email || !user.emailVerified) {
+      setMemberProfile(null);
+      setMemberChecked(true);
+      return;
+    }
+
+    setMemberChecked(false);
+    const memberRef = doc(db, 'members', user.uid);
+    const unsubscribe = onSnapshot(
+      memberRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          setMemberProfile(
+            docToMemberProfile(
+              docSnap.id,
+              docSnap.data() as Record<string, unknown>
+            )
+          );
+        } else {
+          setMemberProfile(null);
+        }
+        setMemberChecked(true);
+      },
+      (error) => {
+        setMemberChecked(true);
+        try {
+          handleFirestoreError(
+            error,
+            OperationType.GET,
+            `members/${user.uid}`
+          );
+        } catch {
+          // Logged cleanly via handleFirestoreError
+        }
+      }
+    );
+
+    return () => unsubscribe();
+  }, [authReady, user]);
+
+  // 5. Real-time subscription to ALL /members ONLY for verified admin
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setMembersList([]);
+      setMembersLoading(false);
+      setMembersError(null);
+      return;
+    }
+
+    setMembersLoading(true);
+    setMembersError(null);
+    const membersQuery = query(collection(db, 'members'), limit(500));
+    const unsubscribe = onSnapshot(
+      membersQuery,
+      (snapshot) => {
+        const list: MemberProfile[] = snapshot.docs.map((docSnap) =>
+          docToMemberProfile(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>
+          )
+        );
+        setMembersList(list);
+        setMembersLoading(false);
+        setMembersError(null);
+      },
+      (error) => {
+        setMembersLoading(false);
+        setMembersError(
+          'Gagal memuat daftar anggota dari Firestore. Silakan muat ulang halaman.'
+        );
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'members');
+        } catch {
+          // Logged cleanly via handleFirestoreError
+        }
+      }
+    );
+
+    return () => unsubscribe();
+  }, [authReady, isAdmin]);
+
+  const loginDenganGoogle = async (): Promise<boolean> => {
     setAuthError(null);
     setAuthLoading(true);
     try {
       await signInWithGoogle();
+      setLoginEventCount((prev) => prev + 1);
+      return true;
     } catch (error) {
       const code =
         error && typeof error === 'object' && 'code' in error
@@ -254,6 +394,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       } else {
         setAuthError('Gagal masuk dengan akun Google. Silakan coba kembali.');
       }
+      return false;
     } finally {
       setAuthLoading(false);
     }
@@ -442,6 +583,94 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const daftarAnggota = async (input: DaftarAnggotaInput) => {
+    if (!user || !user.email || !user.emailVerified) {
+      throw new Error(
+        'Silakan masuk dengan akun Google terverifikasi terlebih dahulu.'
+      );
+    }
+    const validation = validateDaftarAnggotaForm(input);
+    if (!validation.valid) {
+      const firstMsg = Object.values(validation.errors)[0];
+      throw new Error(firstMsg || 'Data pendaftaran anggota tidak valid.');
+    }
+
+    const memberRef = doc(db, 'members', user.uid);
+    try {
+      const existingSnap = await getDoc(memberRef);
+      if (existingSnap.exists()) {
+        throw new Error('Akun Google ini sudah terdaftar sebagai anggota.');
+      }
+
+      await setDoc(memberRef, {
+        uid: user.uid,
+        email: user.email,
+        namaLengkap: input.namaLengkap.trim(),
+        nomorIdentitas: input.nomorIdentitas.trim(),
+        nomorTelepon: input.nomorTelepon.trim(),
+        instansi: input.instansi.trim(),
+        status: 'menunggu' as StatusAnggota,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === 'Akun Google ini sudah terdaftar sebagai anggota.'
+      ) {
+        throw error;
+      }
+      handleFirestoreError(error, OperationType.CREATE, `members/${user.uid}`);
+    }
+  };
+
+  const perbaruiProfilAnggota = async (input: EditProfilAnggotaInput) => {
+    if (!user || !user.email || !user.emailVerified) {
+      throw new Error('Silakan masuk dengan akun Google terlebih dahulu.');
+    }
+    const validation = validateProfilAnggotaForm(input);
+    if (!validation.valid) {
+      const firstMsg = Object.values(validation.errors)[0];
+      throw new Error(firstMsg || 'Data profil anggota tidak valid.');
+    }
+
+    try {
+      await updateDoc(doc(db, 'members', user.uid), {
+        namaLengkap: input.namaLengkap.trim(),
+        nomorTelepon: input.nomorTelepon.trim(),
+        instansi: input.instansi.trim(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `members/${user.uid}`);
+    }
+  };
+
+  const ubahStatusAnggota = async (
+    memberUid: string,
+    status: StatusAnggota
+  ) => {
+    if (!user || !isAdmin) {
+      throw new Error('Hanya admin yang berhak mengubah status keanggotaan.');
+    }
+    if (!(SEMUA_STATUS_ANGGOTA as readonly string[]).includes(status)) {
+      throw new Error('Status keanggotaan tidak dikenali.');
+    }
+
+    try {
+      await updateDoc(doc(db, 'members', memberUid), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `members/${memberUid}`
+      );
+    }
+  };
+
   return (
     <FirebaseContext.Provider
       value={{
@@ -449,12 +678,18 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         authReady,
         authLoading,
         authError,
+        loginEventCount,
         isAdmin,
         adminChecked,
         koleksi,
         koleksiLoading,
         koleksiError,
         adminsList,
+        memberProfile,
+        memberChecked,
+        membersList,
+        membersLoading,
+        membersError,
         loginDenganGoogle,
         logout,
         clearAuthError: () => setAuthError(null),
@@ -464,6 +699,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         imporDataContoh,
         tambahAdmin,
         hapusAdmin,
+        daftarAnggota,
+        perbaruiProfilAnggota,
+        ubahStatusAnggota,
       }}
     >
       {children}
